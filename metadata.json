@@ -1,0 +1,6 @@
+{
+  "name": "Interactive Video Teaching Academy",
+  "description": "Interactive online teaching app featuring interactive quizzes, smart progress tracking, and AI-powered live Q&A sessions for students.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

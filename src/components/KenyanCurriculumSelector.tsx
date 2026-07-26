@@ -1,21 +1,21 @@
 import React, { useState } from "react";
 import { GRADE_OPTIONS, SUBJECT_OPTIONS } from "../data/kenyanSyllabus";
-import { 
-  GraduationCap, 
-  BookOpen, 
-  Languages, 
-  Zap, 
-  FlaskConical, 
-  Sprout, 
-  Dna, 
-  Library, 
-  Globe, 
-  Heart, 
-  Moon, 
-  Laptop, 
-  TrendingUp, 
-  Music, 
-  Palette, 
+import {
+  GraduationCap,
+  BookOpen,
+  Languages,
+  Zap,
+  FlaskConical,
+  Sprout,
+  Dna,
+  Library,
+  Globe,
+  Heart,
+  Moon,
+  Laptop,
+  TrendingUp,
+  Music,
+  Palette,
   Calculator,
   Compass,
   CheckCircle,
@@ -50,6 +50,8 @@ interface KenyanCurriculumSelectorProps {
   setSelectedGradeId: (gradeId: string) => void;
   selectedSubjectId: string;
   setSelectedSubjectId: (subjectId: string) => void;
+  userRole?: string;
+  userGrade?: string;
 }
 
 export default function KenyanCurriculumSelector({
@@ -57,9 +59,14 @@ export default function KenyanCurriculumSelector({
   setSelectedGradeId,
   selectedSubjectId,
   setSelectedSubjectId,
+  userRole,
+  userGrade,
 }: KenyanCurriculumSelectorProps) {
   // Tab for controlling whether the user is focusing on Classes or Subjects in the quick-selection layout
   const [activeSelectorView, setActiveSelectorView] = useState<"grades" | "subjects">("grades");
+
+  // Students cannot change their grade - it's locked to their assigned grade
+  const isGradeLocked = userRole === 'student' && userGrade;
 
   const activeGradeObj = GRADE_OPTIONS.find((g) => g.id === selectedGradeId);
   const activeSubjectObj = SUBJECT_OPTIONS.find((s) => s.id === selectedSubjectId);
@@ -77,7 +84,7 @@ export default function KenyanCurriculumSelector({
             CBC & 8-4-4 Digital Academy
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Choose your learning path by class grade level or specialized subject. 
+            Choose your learning path by class grade level or specialized subject.
           </p>
         </div>
 
@@ -98,22 +105,20 @@ export default function KenyanCurriculumSelector({
       <div className="flex border-b border-white/5 p-1 bg-[#0D1117] rounded-xl max-w-md">
         <button
           onClick={() => setActiveSelectorView("grades")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-            activeSelectorView === "grades"
-              ? "bg-indigo-600 text-white shadow-md"
-              : "text-slate-400 hover:text-white"
-          }`}
+          className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${activeSelectorView === "grades"
+            ? "bg-indigo-600 text-white shadow-md"
+            : "text-slate-400 hover:text-white"
+            }`}
         >
           <GraduationCap className="w-4 h-4" />
           <span>Choose Class / Grade</span>
         </button>
         <button
           onClick={() => setActiveSelectorView("subjects")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-            activeSelectorView === "subjects"
-              ? "bg-indigo-600 text-white shadow-md"
-              : "text-slate-400 hover:text-white"
-          }`}
+          className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${activeSelectorView === "subjects"
+            ? "bg-indigo-600 text-white shadow-md"
+            : "text-slate-400 hover:text-white"
+            }`}
         >
           <BookOpen className="w-4 h-4" />
           <span>Choose Learning Subject</span>
@@ -123,35 +128,55 @@ export default function KenyanCurriculumSelector({
       {/* Grid of Choices based on selected selector view */}
       {activeSelectorView === "grades" ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 animate-fade-in">
-          {GRADE_OPTIONS.map((grade) => {
-            const isSelected = selectedGradeId === grade.id;
-            const isCBC = grade.id.startsWith("grade");
-            return (
-              <button
-                key={grade.id}
-                onClick={() => setSelectedGradeId(grade.id)}
-                className={`relative flex flex-col justify-between p-3.5 rounded-xl border text-left transition-all duration-300 hover:border-indigo-500/40 cursor-pointer ${
-                  isSelected 
-                    ? "bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500 shadow-lg text-white" 
-                    : "bg-[#0D1117] border-white/5 text-slate-300 hover:text-white"
-                }`}
-              >
-                <div>
-                  <span className={`inline-block text-[8px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider mb-2 ${
-                    isCBC ? "bg-teal-500/20 text-teal-300" : "bg-purple-500/20 text-purple-300"
-                  }`}>
-                    {isCBC ? "CBC" : "8-4-4"}
-                  </span>
-                  <p className="text-xs font-bold font-display">{grade.label}</p>
-                </div>
-                {isSelected && (
-                  <div className="absolute bottom-2.5 right-2.5">
-                    <CheckCircle className="w-4 h-4 text-indigo-400" />
+          {isGradeLocked ? (
+            // Show only the student's locked grade
+            <div className="col-span-full">
+              <div className="bg-indigo-950/40 border border-indigo-500 ring-1 ring-indigo-500 shadow-lg p-4 rounded-xl">
+                <div className="flex items-center gap-3">
+                  <div>
+                    <span className={`inline-block text-[8px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider mb-2 ${userGrade?.startsWith("grade") ? "bg-teal-500/20 text-teal-300" : "bg-purple-500/20 text-purple-300"
+                      }`}>
+                      {userGrade?.startsWith("grade") ? "CBC" : "8-4-4"}
+                    </span>
+                    <p className="text-sm font-bold font-display text-white">
+                      {GRADE_OPTIONS.find(g => g.id === userGrade)?.label || userGrade}
+                    </p>
+                    <p className="text-xs text-indigo-300 mt-1">Your assigned grade (locked)</p>
                   </div>
-                )}
-              </button>
-            );
-          })}
+                  <CheckCircle className="w-5 h-5 text-indigo-400 ml-auto" />
+                </div>
+              </div>
+            </div>
+          ) : (
+            // Show all grades for non-students
+            GRADE_OPTIONS.map((grade) => {
+              const isSelected = selectedGradeId === grade.id;
+              const isCBC = grade.id.startsWith("grade");
+              return (
+                <button
+                  key={grade.id}
+                  onClick={() => setSelectedGradeId(grade.id)}
+                  className={`relative flex flex-col justify-between p-3.5 rounded-xl border text-left transition-all duration-300 hover:border-indigo-500/40 cursor-pointer ${isSelected
+                    ? "bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500 shadow-lg text-white"
+                    : "bg-[#0D1117] border-white/5 text-slate-300 hover:text-white"
+                    }`}
+                >
+                  <div>
+                    <span className={`inline-block text-[8px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider mb-2 ${isCBC ? "bg-teal-500/20 text-teal-300" : "bg-purple-500/20 text-purple-300"
+                      }`}>
+                      {isCBC ? "CBC" : "8-4-4"}
+                    </span>
+                    <p className="text-xs font-bold font-display">{grade.label}</p>
+                  </div>
+                  {isSelected && (
+                    <div className="absolute bottom-2.5 right-2.5">
+                      <CheckCircle className="w-4 h-4 text-indigo-400" />
+                    </div>
+                  )}
+                </button>
+              );
+            })
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3 animate-fade-in">
@@ -162,15 +187,13 @@ export default function KenyanCurriculumSelector({
               <button
                 key={sub.id}
                 onClick={() => setSelectedSubjectId(sub.id)}
-                className={`relative flex items-center gap-3 p-3 rounded-xl border text-left transition-all duration-300 hover:border-indigo-500/40 cursor-pointer ${
-                  isSelected 
-                    ? "bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500 shadow-lg text-white" 
-                    : "bg-[#0D1117] border-white/5 text-slate-300 hover:text-white"
-                }`}
+                className={`relative flex items-center gap-3 p-3 rounded-xl border text-left transition-all duration-300 hover:border-indigo-500/40 cursor-pointer ${isSelected
+                  ? "bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500 shadow-lg text-white"
+                  : "bg-[#0D1117] border-white/5 text-slate-300 hover:text-white"
+                  }`}
               >
-                <div className={`p-2 rounded-lg ${
-                  isSelected ? "bg-indigo-600/30 text-indigo-300" : "bg-white/5 text-slate-400"
-                }`}>
+                <div className={`p-2 rounded-lg ${isSelected ? "bg-indigo-600/30 text-indigo-300" : "bg-white/5 text-slate-400"
+                  }`}>
                   {renderSubjectIcon(sub.icon, "w-4 h-4")}
                 </div>
                 <div className="pr-6">

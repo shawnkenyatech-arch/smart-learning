@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ChatMessage, VideoLesson } from "../types";
 import { Sparkles, Send, Loader2, RefreshCw, GraduationCap, ArrowDown } from "lucide-react";
+import { chatAPI } from "../utils/api";
 
 interface ChatPanelProps {
   lesson: VideoLesson;
@@ -70,27 +71,22 @@ export default function ChatPanel({ lesson, courseTitle, currentTime }: ChatPane
           text: m.text,
         }));
 
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          courseTitle,
-          videoTitle: lesson.title,
-          videoDescription: lesson.description,
-          timestamp: formatTimestamp(currentTime),
-          message: textToSend,
-          chatHistory,
-        }),
-      });
+      const data = await chatAPI.send(
+        courseTitle,
+        lesson.title,
+        lesson.description,
+        formatTimestamp(currentTime),
+        textToSend,
+        chatHistory
+      );
 
-      const data = await response.json();
-      if (response.ok) {
+      if (data.text) {
         setMessages((prev) => [
           ...prev,
           {
             id: `ai-${Date.now()}`,
             sender: "teacher",
-            text: data.text || "I was unable to formulate a response.",
+            text: data.text,
             timestamp: "Now",
           },
         ]);
@@ -166,11 +162,10 @@ export default function ChatPanel({ lesson, courseTitle, currentTime }: ChatPane
             >
               {/* Message Bubble */}
               <div
-                className={`p-3.5 rounded-2xl text-xs leading-relaxed shadow-sm transition-all animate-fade-in ${
-                  isTeacher
-                    ? "bg-[#1c232e] border border-white/5 text-slate-200 rounded-tl-sm"
-                    : "bg-indigo-600 text-white rounded-tr-sm"
-                }`}
+                className={`p-3.5 rounded-2xl text-xs leading-relaxed shadow-sm transition-all animate-fade-in ${isTeacher
+                  ? "bg-[#1c232e] border border-white/5 text-slate-200 rounded-tl-sm"
+                  : "bg-indigo-600 text-white rounded-tr-sm"
+                  }`}
               >
                 {/* Visual markdown paragraph renderer */}
                 <div className="space-y-1.5 whitespace-pre-wrap font-sans">
@@ -180,9 +175,8 @@ export default function ChatPanel({ lesson, courseTitle, currentTime }: ChatPane
 
               {/* Timestamp footer */}
               <div
-                className={`text-[9px] font-semibold text-slate-500 mt-1 flex items-center gap-1 ${
-                  isTeacher ? "justify-start" : "justify-end"
-                }`}
+                className={`text-[9px] font-semibold text-slate-500 mt-1 flex items-center gap-1 ${isTeacher ? "justify-start" : "justify-end"
+                  }`}
               >
                 <span>{isTeacher ? "AI Professor" : "You"}</span>
                 <span>•</span>

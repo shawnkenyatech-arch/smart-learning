@@ -1,19 +1,19 @@
 import React, { useState, useEffect, useRef } from "react";
-import { 
-  Play, 
-  StopCircle, 
-  Video, 
-  Tv, 
-  Plus, 
-  Trash2, 
-  Users, 
-  Award, 
-  MessageSquare, 
-  BarChart2, 
-  Settings, 
-  Activity, 
-  Sparkles, 
-  BookOpen, 
+import {
+  Play,
+  StopCircle,
+  Video,
+  Tv,
+  Plus,
+  Trash2,
+  Users,
+  Award,
+  MessageSquare,
+  BarChart2,
+  Settings,
+  Activity,
+  Sparkles,
+  BookOpen,
   AlertCircle,
   CheckCircle2,
   HelpCircle,
@@ -24,6 +24,7 @@ import {
   Hand,
   Volume2
 } from "lucide-react";
+import { createWebSocketConnection } from "../utils/api";
 
 interface TeacherLiveControlProps {
   isLiveActive: boolean;
@@ -48,7 +49,7 @@ export default function TeacherLiveControl({
   const [sessionSubject, setSessionSubject] = useState("Computer Science");
   const [sessionDuration, setSessionDuration] = useState("60");
   const [successMsg, setSuccessMsg] = useState("");
-  
+
   // Custom Quiz Poll form states
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState(["", "", "", ""]);
@@ -65,10 +66,7 @@ export default function TeacherLiveControl({
   const [syncedParticipants, setSyncedParticipants] = useState<any[]>([]);
 
   useEffect(() => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-    const ws = new WebSocket(wsUrl);
+    const ws = createWebSocketConnection();
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -202,23 +200,21 @@ export default function TeacherLiveControl({
 
   return (
     <div className="space-y-6 text-slate-200 font-sans animate-fade-in" id="teacher-live-panel">
-      
+
       {/* Upper Title Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-[#161B22] border border-white/5 p-6 rounded-2xl shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-rose-500/5 rounded-full blur-3xl pointer-events-none"></div>
         <div className="flex items-center gap-4">
-          <div className={`w-12 h-12 rounded-xl flex items-center justify-center border transition-all ${
-            isLiveActive 
-              ? "bg-rose-500/10 border-rose-500/30 text-rose-400 animate-pulse" 
-              : "bg-slate-800/50 border-white/5 text-slate-400"
-          }`}>
+          <div className={`w-12 h-12 rounded-xl flex items-center justify-center border transition-all ${isLiveActive
+            ? "bg-rose-500/10 border-rose-500/30 text-rose-400 animate-pulse"
+            : "bg-slate-800/50 border-white/5 text-slate-400"
+            }`}>
             <Video className="w-6 h-6" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase tracking-wider text-center ${
-                isLiveActive ? "bg-rose-500 text-white animate-pulse" : "bg-slate-700 text-slate-300"
-              }`}>
+              <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase tracking-wider text-center ${isLiveActive ? "bg-rose-500 text-white animate-pulse" : "bg-slate-700 text-slate-300"
+                }`}>
                 {isLiveActive ? "LIVE ON AIR" : "OFFLINE"}
               </span>
               <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
@@ -235,11 +231,10 @@ export default function TeacherLiveControl({
         {/* Start / End Live Action */}
         <button
           onClick={handleToggleLive}
-          className={`px-6 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg ${
-            isLiveActive
-              ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/10"
-              : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/10"
-          }`}
+          className={`px-6 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg ${isLiveActive
+            ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/10"
+            : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/10"
+            }`}
         >
           {isLiveActive ? (
             <>
@@ -264,10 +259,10 @@ export default function TeacherLiveControl({
 
       {/* Main Grid layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
+
         {/* LEFT COMPONENT: Stream Settings & Creation Panel */}
         <div className="lg:col-span-8 space-y-6">
-          
+
           {/* Classroom Live Video Stream Grid (Webcam Feeds) */}
           {isLiveActive && (
             <div className="bg-[#161B22] border border-white/5 rounded-2xl p-6 shadow-md space-y-4 animate-fade-in">
@@ -412,7 +407,7 @@ export default function TeacherLiveControl({
                       Students registered on other devices (tablets, mobiles, or browser tabs) will automatically appear in this visual matrix in real-time when they enter the Live Classroom!
                     </p>
                   </div>
-                  
+
                   {/* Active student standby channels */}
                   <div className="pt-2 border-t border-white/5">
                     <p className="text-[9px] text-indigo-400 font-bold uppercase tracking-wider mb-2">
@@ -425,7 +420,7 @@ export default function TeacherLiveControl({
                         { name: "Liam Kamau (Grade 10)", avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=80&q=80", mockFrame: "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=240&h=180&q=80", device: "PC Safari" }
                       ].map((mockPart, idx) => (
                         <div key={idx} className="bg-[#161B22]/80 border border-white/5 rounded-xl overflow-hidden aspect-[4/3] relative group">
-                           <img
+                          <img
                             src={mockPart.mockFrame}
                             alt=""
                             className="w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-500"
@@ -631,11 +626,11 @@ export default function TeacherLiveControl({
 
         {/* RIGHT COMPONENT: Real-time Stats & Participants */}
         <div className="lg:col-span-4 space-y-6">
-          
+
           {/* Stream Health Indicators */}
           <div className="bg-[#161B22] border border-white/5 rounded-2xl p-6 shadow-md space-y-4">
             <h3 className="font-display font-bold text-xs text-white uppercase tracking-wider">Stream Health & Telemetry</h3>
-            
+
             <div className="space-y-3 font-sans">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-400">Broadcaster Resolution:</span>

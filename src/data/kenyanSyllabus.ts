@@ -5,6 +5,8 @@ export interface KenyanCourse extends Course {
   subjectId: string; // e.g. "mathematics", "kiswahili", "physics", "english", "chemistry", "agriculture", etc.
 }
 
+// Grade and subject options for the Kenyan curriculum selector
+// These should be fetched from the Django backend in production
 export const GRADE_OPTIONS = [
   { id: "grade-10", label: "Grade 10 (Senior School)" },
   { id: "form-3", label: "Form 3 (Secondary School)" },
@@ -35,6 +37,9 @@ export const SUBJECT_OPTIONS = [
   { id: "art_design", label: "Art & Design", icon: "Palette" },
 ];
 
+// Demo Kenyan syllabus courses for development
+// TODO: In production, fetch these courses from the Django backend API
+// using the coursesAPI.list() with curriculum and grade filters
 export const KENYAN_SYLLABUS_COURSES: KenyanCourse[] = [
   // MATHEMATICS
   {

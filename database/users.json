@@ -1,0 +1,68 @@
+[
+  {
+    "id": "reg-1",
+    "name": "Dr. Evelyn Vance",
+    "phone": "+254 711 000111",
+    "role": "teacher",
+    "joined": "2026-01-12",
+    "status": "Active"
+  },
+  {
+    "id": "reg-2",
+    "name": "Sarah Mwangi",
+    "phone": "+254 722 555444",
+    "role": "learner",
+    "joined": "2026-03-05",
+    "status": "Active",
+    "studentClass": "grade-10",
+    "subjectCombination": [
+      "mathematics",
+      "kiswahili",
+      "english"
+    ]
+  },
+  {
+    "id": "reg-3",
+    "name": "Liam Kiprop",
+    "phone": "+254 733 888999",
+    "role": "learner",
+    "joined": "2026-03-10",
+    "status": "Active",
+    "studentClass": "grade-11",
+    "subjectCombination": [
+      "mathematics",
+      "physics",
+      "chemistry"
+    ]
+  },
+  {
+    "id": "reg-4",
+    "name": "Professor Kamau",
+    "phone": "+254 701 123456",
+    "role": "teacher",
+    "joined": "2026-02-18",
+    "status": "Active"
+  },
+  {
+    "id": "reg-5",
+    "name": "Amina Omondi",
+    "phone": "+254 712 987654",
+    "role": "learner",
+    "joined": "2026-04-01",
+    "status": "Suspended",
+    "studentClass": "grade-12",
+    "subjectCombination": [
+      "kiswahili",
+      "agriculture",
+      "biology"
+    ]
+  },
+  {
+    "id": "reg-1784956214689",
+    "name": "Scholar-0032",
+    "phone": "0720960032",
+    "role": "learner",
+    "joined": "2026-07-25",
+    "status": "Active"
+  }
+]

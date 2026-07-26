@@ -1,0 +1,28 @@
+{
+  "0720960032": {
+    "userId": "student-1",
+    "userName": "Scholar-0032",
+    "currentStreak": 3,
+    "points": 150,
+    "completedLessons": [],
+    "completedQuizzes": {},
+    "passedCourses": [],
+    "dailyStudyTime": {},
+    "badges": [
+      "first_step"
+    ]
+  },
+  "+1 (ADM) 000-0111": {
+    "userId": "student-1",
+    "userName": "Principal Administrator",
+    "currentStreak": 3,
+    "points": 150,
+    "completedLessons": [],
+    "completedQuizzes": {},
+    "passedCourses": [],
+    "dailyStudyTime": {},
+    "badges": [
+      "first_step"
+    ]
+  }
+}

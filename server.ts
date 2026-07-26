@@ -26,7 +26,10 @@ const PROGRESS_FILE = path.join(DATABASE_DIR, "progress.json");
 function readJsonFile(filePath: string, defaultData: any) {
   try {
     if (fs.existsSync(filePath)) {
-      const content = fs.readFileSync(filePath, "utf-8");
+      const content = fs.readFileSync(filePath, "utf-8").trim();
+      if (!content) {
+        throw new Error("File is empty");
+      }
       return JSON.parse(content);
     }
   } catch (e) {
@@ -34,12 +37,22 @@ function readJsonFile(filePath: string, defaultData: any) {
   }
   // Initialize with default and write to file
   writeJsonFile(filePath, defaultData);
-  return defaultData;
+  return JSON.parse(JSON.stringify(defaultData));
 }
 
 function writeJsonFile(filePath: string, data: any) {
   try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+    const serialized = JSON.stringify(data, null, 2);
+    if (fs.existsSync(filePath)) {
+      const existing = fs.readFileSync(filePath, "utf-8");
+      if (existing === serialized) {
+        return;
+      }
+    }
+
+    const tempFilePath = `${filePath}.tmp`;
+    fs.writeFileSync(tempFilePath, serialized, "utf-8");
+    fs.renameSync(tempFilePath, filePath);
   } catch (e) {
     console.error(`Error writing ${filePath}:`, e);
   }
@@ -52,6 +65,17 @@ const DEFAULT_USERS = [
   { id: "reg-4", name: "Professor Kamau", phone: "+254 701 123456", role: "teacher", joined: "2026-02-18", status: "Active" },
   { id: "reg-5", name: "Amina Omondi", phone: "+254 712 987654", role: "learner", joined: "2026-04-01", status: "Suspended", studentClass: "grade-12", subjectCombination: ["kiswahili", "agriculture", "biology"] },
 ];
+
+function initializeDatabaseFiles() {
+  if (!fs.existsSync(USERS_FILE)) {
+    writeJsonFile(USERS_FILE, DEFAULT_USERS);
+  }
+  if (!fs.existsSync(PROGRESS_FILE)) {
+    writeJsonFile(PROGRESS_FILE, {});
+  }
+}
+
+initializeDatabaseFiles();
 
 // Shared Live Classroom Memory State
 interface ChatMessage {
@@ -163,7 +187,7 @@ app.post("/api/users/register", (req, res) => {
   }
   const users = readJsonFile(USERS_FILE, DEFAULT_USERS);
   const existingUserIndex = users.findIndex((u: any) => u.phone === phone);
-  
+
   const newUser = {
     id: existingUserIndex !== -1 ? users[existingUserIndex].id : `reg-${Date.now()}`,
     name,
@@ -280,14 +304,15 @@ app.get("/api/download-zip", (req, res) => {
 
 // Lazy-initialize Gemini client to handle missing key gracefully
 let aiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI {
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return null;
+  }
+
   if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new Error("GEMINI_API_KEY is not set in environment variables.");
-    }
     aiClient = new GoogleGenAI({
-      apiKey: apiKey,
+      apiKey,
       httpOptions: {
         headers: {
           "User-Agent": "aistudio-build",
@@ -298,10 +323,50 @@ function getGeminiClient(): GoogleGenAI {
   return aiClient;
 }
 
+function getFallbackChatReply(message: string, courseTitle: string, videoTitle: string) {
+  const lower = message.toLowerCase();
+  if (lower.includes("quiz") || lower.includes("test")) {
+    return `I can help you prepare for a quiz on ${videoTitle}. A good study approach is to review the main idea, the key formula, and one real-world example from the lesson.`;
+  }
+  if (lower.includes("summary") || lower.includes("explain")) {
+    return `For ${courseTitle}, the most important takeaway from ${videoTitle} is to connect the concept to a practical example and explain it in simple words.`;
+  }
+  return `I’m ready to guide you through ${videoTitle}. Start with the main concept, then ask for a simple explanation, a quiz, or a real-world example.`;
+}
+
+function getFallbackQuiz(courseTitle: string, videoTitle: string, videoDescription: string) {
+  return [
+    {
+      question: `What is the primary idea being taught in ${videoTitle}?`,
+      options: ["The central concept of the lesson", "A random unrelated topic", "Only the title", "The classroom schedule"],
+      correctIndex: 0,
+      explanation: `The lesson focuses on the central concept of ${videoTitle}, which is the main thing students should retain from ${courseTitle}.`
+    },
+    {
+      question: `Why is ${videoDescription || "the lesson topic"} important?`,
+      options: ["It helps connect theory to practice", "It makes the lesson longer", "It removes the need for revision", "It replaces all examples"],
+      correctIndex: 0,
+      explanation: `Understanding the lesson topic helps learners connect theory to real-world practice and improves memory retention.`
+    },
+    {
+      question: `What should a student do after finishing this lesson?`,
+      options: ["Review the key idea and try a quick practice question", "Ignore the topic", "Delete the notes", "Skip the examples"],
+      correctIndex: 0,
+      explanation: `Reviewing key ideas and practicing a few questions is the best way to reinforce learning.`
+    }
+  ];
+}
+
+function getFallbackExplanation(question: string, courseTitle: string) {
+  return `For ${courseTitle}, the best way to approach this question is to focus on the main principle rather than memorizing keywords. Identify the core concept, compare the options, and pick the one that best matches the lesson’s objective.`;
+}
+
 // Check if API key is available
 app.get("/api/health", (req, res) => {
-  const hasKey = !!process.env.GEMINI_API_KEY;
-  res.json({ status: "ok", aiEnabled: hasKey });
+  const hasKey = !!process.env.GEMINI_API_KEY?.trim();
+  const usersFileExists = fs.existsSync(USERS_FILE);
+  const progressFileExists = fs.existsSync(PROGRESS_FILE);
+  res.json({ status: "ok", aiEnabled: hasKey, databaseReady: usersFileExists && progressFileExists });
 });
 
 // API endpoint for Live Q&A with AI Teacher
@@ -310,6 +375,10 @@ app.post("/api/chat", async (req: express.Request, res: express.Response): Promi
     const { courseTitle, videoTitle, videoDescription, timestamp, message, chatHistory } = req.body;
 
     const client = getGeminiClient();
+    if (!client) {
+      res.json({ text: getFallbackChatReply(message, courseTitle, videoTitle) });
+      return;
+    }
 
     const formattedHistory = (chatHistory || []).map((msg: any) => ({
       role: msg.role === "user" ? "user" as const : "model" as const,
@@ -349,6 +418,10 @@ app.post("/api/generate-quiz", async (req: express.Request, res: express.Respons
     const { courseTitle, videoTitle, videoDescription } = req.body;
 
     const client = getGeminiClient();
+    if (!client) {
+      res.json({ quiz: getFallbackQuiz(courseTitle, videoTitle, videoDescription) });
+      return;
+    }
 
     const response = await client.models.generateContent({
       model: "gemini-3.5-flash",
@@ -399,6 +472,10 @@ app.post("/api/explain-concept", async (req: express.Request, res: express.Respo
     const { question, options, selectedAnswer, correctAnswer, courseTitle } = req.body;
 
     const client = getGeminiClient();
+    if (!client) {
+      res.json({ explanation: getFallbackExplanation(question, courseTitle) });
+      return;
+    }
 
     const prompt = `Student is learning in "${courseTitle}".
 They encountered the following quiz question:
@@ -454,7 +531,7 @@ async function bootstrap() {
             for (const [s, p] of clients.entries()) {
               if (p.phone === participant.phone) {
                 clients.delete(s);
-                try { s.close(); } catch (e) {}
+                try { s.close(); } catch (e) { }
               }
             }
 

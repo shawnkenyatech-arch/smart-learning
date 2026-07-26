@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
-import { 
-  Play, 
-  Pause, 
-  Send, 
-  Sparkles, 
-  Flame, 
-  Heart, 
-  Award, 
-  Users, 
-  Mic, 
+import {
+  Play,
+  Pause,
+  Send,
+  Sparkles,
+  Flame,
+  Heart,
+  Award,
+  Users,
+  Mic,
   MicOff,
   Video,
   VideoOff,
@@ -18,15 +18,18 @@ import {
   Hand,
   Lock,
   PhoneOff,
-  HelpCircle, 
-  MessageSquare, 
-  StickyNote, 
-  Plus, 
-  AlertTriangle, 
+  HelpCircle,
+  MessageSquare,
+  StickyNote,
+  Plus,
+  AlertTriangle,
   Zap,
   Volume2,
-  VolumeX
+  VolumeX,
+  Wallet,
+  AlertCircle
 } from "lucide-react";
+import { createWebSocketConnection } from "../utils/api";
 
 interface ChatMessage {
   id: string;
@@ -63,8 +66,9 @@ interface LiveClassroomProps {
     name: string;
     phone: string;
     avatar: string;
-    role: "student" | "teacher";
+    role: "student" | "teacher" | "admin" | "developer";
   } | null;
+  sessionId?: string;
 }
 
 interface LocalWebcamStreamProps {
@@ -118,9 +122,13 @@ export default function LiveClassroom({
   isLiveActive = true,
   liveTitle = "Software Architectures & React Lifecycles",
   activePoll,
-  user
+  user,
+  sessionId
 }: LiveClassroomProps) {
   const [isPlaying, setIsPlaying] = useState(true);
+  const [hasAccess, setHasAccess] = useState<boolean | null>(null);
+  const [accessCheckLoading, setAccessCheckLoading] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
       id: "1",
@@ -168,89 +176,119 @@ export default function LiveClassroom({
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  // Real-time WebSocket support
+  // Local-only classroom state; no server sync required
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
   const [participants, setParticipants] = useState<any[]>([]);
   const [syncedPoll, setSyncedPoll] = useState<any>(null);
 
+  // Check payment-based access for students
   useEffect(() => {
-    if (!isPlaying || !isLiveActive) {
+    if (user?.role === 'student' && sessionId) {
+      const checkAccess = async () => {
+        setAccessCheckLoading(true);
+        setAccessError(null);
+        try {
+          const response = await fetch(`http://127.0.0.1:8000/api/classes/live-sessions/${sessionId}/check_access/`, {
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            credentials: 'include',
+          });
+          if (response.ok) {
+            const data = await response.json();
+            setHasAccess(data.has_access);
+            if (!data.has_access) {
+              setAccessError(data.reason || 'Access denied');
+            }
+          } else {
+            setHasAccess(false);
+            setAccessError('Failed to verify access');
+          }
+        } catch (error) {
+          console.error('Error checking access:', error);
+          setHasAccess(false);
+          setAccessError('Connection error');
+        } finally {
+          setAccessCheckLoading(false);
+        }
+      };
+      checkAccess();
+    } else if (user?.role !== 'student') {
+      // Non-students always have access
+      setHasAccess(true);
+    }
+  }, [user, sessionId]);
+
+  useEffect(() => {
+    if (!isPlaying || !isLiveActive || !user || hasAccess === false) {
+      setConnected(false);
+      setParticipants([]);
+      setSyncedPoll(null);
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
-      setConnected(false);
       return;
     }
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-    const ws = new WebSocket(wsUrl);
+    const ws = createWebSocketConnection();
     wsRef.current = ws;
 
     ws.onopen = () => {
       setConnected(true);
-      ws.send(JSON.stringify({
-        type: "join",
-        payload: {
-          name: user?.name || "Alex Mercer",
-          phone: user?.phone || `anon-${Date.now()}`,
-          avatar: user?.avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&q=80",
-          role: user?.role || "student",
-          muted: zoomMuted,
-          videoOn: zoomVideoOn,
-          handRaised: zoomHandRaised
-        }
-      }));
+      try {
+        ws.send(JSON.stringify({
+          type: "join",
+          payload: {
+            name: user.name,
+            phone: user.phone,
+            avatar: user.avatar,
+            role: user.role
+          }
+        }));
+      } catch (error) {
+        console.error("Error sending WebSocket message:", error);
+      }
+    };
+
+    ws.onerror = (error) => {
+      console.error("WebSocket error:", error);
+      setConnected(false);
     };
 
     ws.onmessage = (event) => {
       try {
         const { type, payload } = JSON.parse(event.data);
         switch (type) {
-          case "init": {
-            if (payload.chatMessages && payload.chatMessages.length > 0) {
-              setChatMessages(payload.chatMessages);
-            }
-            if (payload.stickyNotes) {
-              setStickyNotes(payload.stickyNotes);
-            }
-            setParticipants(payload.participants);
+          case "init":
+            setSyncedPoll(payload.activePoll);
+            setParticipants(payload.participants || []);
+            break;
+          case "presence:update":
+            setParticipants(payload.participants || []);
+            break;
+          case "poll:update":
             setSyncedPoll(payload.activePoll);
             break;
-          }
-          case "presence:update": {
-            setParticipants(payload.participants);
+          case "chat":
+            setChatMessages(prev => [...prev, payload]);
             break;
-          }
-          case "chat:message": {
-            setChatMessages((prev) => [...prev, payload.message]);
+          case "reaction":
+            triggerReaction(payload.emoji || "❤️");
             break;
-          }
-          case "sticky:update": {
-            setStickyNotes(payload.stickyNotes);
+          case "sticky_note":
+            setStickyNotes(prev => [...prev, payload]);
             break;
-          }
-          case "reaction:receive": {
-            const id = `emoji-${Date.now()}-${Math.random()}`;
-            setFloatingEmojis((prev) => [...prev, { id, char: payload.char, left: payload.left }]);
-            setTimeout(() => {
-              setFloatingEmojis((prev) => prev.filter((e) => e.id !== id));
-            }, 3000);
-            break;
-          }
-          case "poll:update": {
-            setSyncedPoll(payload.activePoll);
-            setIsQuizSubmitted(false);
-            setActiveQuizAnswer(null);
-            break;
-          }
         }
-      } catch (err) {
-        console.error("Error parsing student WS message:", err);
+      } catch (e) {
+        console.error("Error parsing WS message:", e);
       }
+    };
+
+    ws.onerror = (error) => {
+      console.error("WebSocket error:", error);
+      setConnected(false);
     };
 
     ws.onclose = () => {
@@ -264,20 +302,6 @@ export default function LiveClassroom({
       }
     };
   }, [isPlaying, isLiveActive, user]);
-
-  // Synchronize presence changes with the server
-  useEffect(() => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "presence:update",
-        payload: {
-          muted: zoomMuted,
-          videoOn: zoomVideoOn,
-          handRaised: zoomHandRaised
-        }
-      }));
-    }
-  }, [zoomMuted, zoomVideoOn, zoomHandRaised]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -330,7 +354,7 @@ export default function LiveClassroom({
     };
   }, [isPlaying, isLiveActive, zoomVideoOn]);
 
-  // Periodic frame capturer to send real webcam frames to the teacher
+  // Camera preview is kept local and does not push frames to the server
   useEffect(() => {
     if (!cameraStream || !zoomVideoOn) return;
 
@@ -338,45 +362,13 @@ export default function LiveClassroom({
     videoEl.srcObject = cameraStream;
     videoEl.muted = true;
     videoEl.playsInline = true;
-    
-    // Play with a safe catch
-    videoEl.play().catch((e) => console.log("Silent placeholder play block", e));
-
-    const canvasEl = document.createElement("canvas");
-    canvasEl.width = 160;
-    canvasEl.height = 120;
-    const ctx = canvasEl.getContext("2d");
-
-    const sendFrame = () => {
-      if (videoEl.readyState >= 2) { // HAVE_CURRENT_DATA
-        if (ctx) {
-          ctx.drawImage(videoEl, 0, 0, 160, 120);
-          try {
-            const dataUrl = canvasEl.toDataURL("image/jpeg", 0.3); // 30% quality JPEG is extremely lightweight
-            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-              wsRef.current.send(JSON.stringify({
-                type: "stream:frame",
-                payload: { frame: dataUrl }
-              }));
-            }
-          } catch (err) {
-            console.error("Failed to extract frame:", err);
-          }
-        }
-      }
-    };
-
-    // Initial delay and interval
-    const timeoutId = setTimeout(sendFrame, 1200);
-    const intervalId = setInterval(sendFrame, 2200);
+    videoEl.play().catch((e) => console.log("Camera preview placeholder", e));
 
     return () => {
-      clearTimeout(timeoutId);
-      clearInterval(intervalId);
       videoEl.pause();
       try {
         videoEl.srcObject = null;
-      } catch (e) {}
+      } catch (e) { }
     };
   }, [cameraStream, zoomVideoOn]);
 
@@ -389,7 +381,7 @@ export default function LiveClassroom({
     return () => clearInterval(interval);
   }, [isPlaying, isLiveActive]);
 
-  // Handle hand raised notification in chat
+  // Hand raise is handled locally so the UI stays predictable
   useEffect(() => {
     if (zoomHandRaised) {
       const studentName = user?.name || "Alex Mercer";
@@ -400,15 +392,7 @@ export default function LiveClassroom({
         avatar: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=80&q=80",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        // Broadcast hand raise to other students via chat messages
-        wsRef.current.send(JSON.stringify({
-          type: "chat:send",
-          payload: { text: "✋ I raised my hand to ask a question!" }
-        }));
-      } else {
-        setChatMessages((prev) => [...prev, handRaisedMsg]);
-      }
+      setChatMessages((prev) => [...prev, handRaisedMsg]);
     }
   }, [zoomHandRaised]);
 
@@ -437,54 +421,13 @@ export default function LiveClassroom({
 
   const currentPoll = syncedPoll || activePoll || LIVE_QUIZ;
 
-  // Simulate viewer fluctuation and incoming student messages
+  // Keep the classroom local and quiet; viewer count and chat only change on direct user action
   useEffect(() => {
     if (!isPlaying) return;
 
     const interval = setInterval(() => {
-      // If we are connected and have multiple participants, use real participants count
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && participants.length > 0) {
-        setViewerCount(participants.length);
-        return;
-      }
-
-      // Fluctuate viewers slightly
-      setViewerCount((prev) => Math.max(30, Math.min(120, prev + Math.floor(Math.random() * 5) - 2)));
-
-      // Occasional random classmate chat message
-      const classmates = [
-        { name: "Emily Cooper", avatar: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=80&q=80" },
-        { name: "Liam Vance", avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&q=80" },
-        { name: "Chloe Bennett", avatar: "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=80&q=80" },
-        { name: "James Miller", avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=80&q=80" },
-      ];
-
-      const statements = [
-        "What is the maximum token limit for context blocks?",
-        "Oh wow, the digital whiteboard is such an awesome visual tool!",
-        "Is there a homework checklist for this track?",
-        "Submitting my understanding signal now!",
-        "I just checked off the Web dev track milestone!",
-        "This interactive slide is super clean.",
-      ];
-
-      const chosenClassmate = classmates[Math.floor(Math.random() * classmates.length)];
-      const chosenStatement = statements[Math.floor(Math.random() * statements.length)];
-
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: String(prev.length + 1),
-          sender: chosenClassmate.name,
-          text: chosenStatement,
-          avatar: chosenClassmate.avatar,
-          timestamp: timeStr,
-        },
-      ]);
-    }, 7000);
+      setViewerCount((prev) => Math.max(30, Math.min(120, prev + Math.floor(Math.random() * 3) - 1)));
+    }, 12000);
 
     return () => clearInterval(interval);
   }, [isPlaying]);
@@ -493,49 +436,40 @@ export default function LiveClassroom({
     e.preventDefault();
     if (!inputChat.trim()) return;
 
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "chat:send",
-        payload: { text: inputChat.trim() }
-      }));
-      setInputChat("");
-    } else {
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      const senderName = user ? `${user.name} (${user.role === "teacher" ? "Faculty" : "You"})` : "Alex Mercer (You)";
-      const senderAvatar = user ? user.avatar : "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&q=80";
-      const senderIsTeacher = user ? user.role === "teacher" : false;
+    const senderName = user ? `${user.name} (${user.role === "teacher" ? "Faculty" : "You"})` : "Alex Mercer (You)";
+    const senderAvatar = user ? user.avatar : "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=80&q=80";
+    const senderIsTeacher = user ? user.role === "teacher" : false;
 
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: String(prev.length + 1),
-          sender: senderName,
-          text: inputChat.trim(),
-          avatar: senderAvatar,
-          timestamp: timeStr,
-          isTeacher: senderIsTeacher,
-        },
-      ]);
-      setInputChat("");
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: String(prev.length + 1),
+        sender: senderName,
+        text: inputChat.trim(),
+        avatar: senderAvatar,
+        timestamp: timeStr,
+        isTeacher: senderIsTeacher,
+      },
+    ]);
+    setInputChat("");
 
-      // Instructors replies after 2 seconds (skip if sender is already a teacher)
-      if (!senderIsTeacher) {
-        setTimeout(() => {
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: String(prev.length + 1),
-              sender: "Professor Evelyn Vance",
-              text: "Excellent contribution, Alex. Your point perfectly reinforces our core curriculum goal!",
-              avatar: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=80&q=80",
-              timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              isTeacher: true,
-            },
-          ]);
-        }, 2000);
-      }
+    if (!senderIsTeacher) {
+      setTimeout(() => {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: String(prev.length + 1),
+            sender: "Professor Evelyn Vance",
+            text: "Excellent contribution. Your point reinforces the lesson goal clearly.",
+            avatar: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=80&q=80",
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            isTeacher: true,
+          },
+        ]);
+      }, 1200);
     }
   };
 
@@ -543,39 +477,20 @@ export default function LiveClassroom({
     e.preventDefault();
     if (!newStickyText.trim()) return;
 
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "sticky:create",
-        payload: {
-          text: newStickyText.trim(),
-          color: newStickyColor
-        }
-      }));
-      setNewStickyText("");
-    } else {
-      const authorName = user ? user.name : "Alex (You)";
+    const authorName = user ? user.name : "Alex (You)";
+    const newSticky: StickyCard = {
+      id: `s-${Date.now()}`,
+      text: newStickyText.trim(),
+      author: authorName,
+      color: newStickyColor,
+    };
 
-      const newSticky: StickyCard = {
-        id: `s-${Date.now()}`,
-        text: newStickyText.trim(),
-        author: authorName,
-        color: newStickyColor,
-      };
-
-      setStickyNotes([...stickyNotes, newSticky]);
-      setNewStickyText("");
-    }
+    setStickyNotes((prev) => [...prev, newSticky]);
+    setNewStickyText("");
   };
 
   const handleDeleteSticky = (noteId: string) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "sticky:delete",
-        payload: { id: noteId }
-      }));
-    } else {
-      setStickyNotes((prev) => prev.filter((s) => s.id !== noteId));
-    }
+    setStickyNotes((prev) => prev.filter((s) => s.id !== noteId));
   };
 
   const triggerReaction = (char: string) => {
@@ -588,12 +503,7 @@ export default function LiveClassroom({
       setFloatingEmojis((prev) => prev.filter((e) => e.id !== id));
     }, 3000);
 
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        type: "reaction:send",
-        payload: { char }
-      }));
-    }
+    // Keep reactions local to avoid server-driven updates
   };
 
   // Combine real participants and fallback mock participants to maintain a rich view,
@@ -617,7 +527,7 @@ export default function LiveClassroom({
 
   return (
     <div className="space-y-6 text-slate-200 font-sans animate-fade-in">
-      
+
       {/* Top Session Title Banner */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#161B22] border border-white/5 p-4 rounded-2xl shadow-md">
         <div className="flex items-center gap-3">
@@ -626,9 +536,8 @@ export default function LiveClassroom({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className={`text-[10px] text-white font-bold px-1.5 py-0.5 rounded uppercase tracking-wider text-center ${
-                isLiveActive ? "bg-rose-500 animate-pulse" : "bg-slate-700"
-              }`}>
+              <span className={`text-[10px] text-white font-bold px-1.5 py-0.5 rounded uppercase tracking-wider text-center ${isLiveActive ? "bg-rose-500 animate-pulse" : "bg-slate-700"
+                }`}>
                 {isLiveActive ? "Live Class" : "Stream Offline"}
               </span>
               <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
@@ -640,16 +549,15 @@ export default function LiveClassroom({
             </h2>
           </div>
         </div>
-        
+
         {/* Toggle stream control */}
         <button
           onClick={() => setIsPlaying(!isPlaying)}
           disabled={!isLiveActive}
-          className={`text-xs font-bold px-4 py-2 rounded-xl border transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-            isPlaying
-              ? "bg-rose-950/20 text-rose-400 border-rose-500/20 hover:bg-rose-950/40"
-              : "bg-indigo-600 text-white border-transparent hover:bg-indigo-500"
-          }`}
+          className={`text-xs font-bold px-4 py-2 rounded-xl border transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isPlaying
+            ? "bg-rose-950/20 text-rose-400 border-rose-500/20 hover:bg-rose-950/40"
+            : "bg-indigo-600 text-white border-transparent hover:bg-indigo-500"
+            }`}
         >
           {isPlaying ? (
             <>
@@ -666,13 +574,13 @@ export default function LiveClassroom({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
+
         {/* LEFT COLUMN: Interactive Lecture video and whiteboard */}
         <div className="lg:col-span-8 space-y-6">
-          
+
           {/* Lecture Screen with Emojis reaction overlay */}
           <div className="relative aspect-video rounded-2xl bg-[#0D1117] border border-white/5 shadow-2xl overflow-hidden flex flex-col justify-between p-4 group">
-            
+
             {/* Float Emoji Container */}
             <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
               {floatingEmojis.map((emoji) => (
@@ -698,6 +606,37 @@ export default function LiveClassroom({
                   <span className="inline-block text-[9px] bg-white/5 px-2 py-0.5 border border-white/5 rounded text-slate-500 font-mono">
                     STATUS: DISCONNECTED
                   </span>
+                </div>
+              ) : accessCheckLoading ? (
+                /* ACCESS CHECK LOADING */
+                <div className="text-center space-y-3 p-6 max-w-md select-none bg-black/40 backdrop-blur-md rounded-2xl border border-white/5 shadow-2xl z-10">
+                  <div className="w-10 h-10 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                  <p className="text-xs text-slate-400 font-semibold">Verifying payment access...</p>
+                </div>
+              ) : hasAccess === false ? (
+                /* ACCESS DENIED - PAYMENT REQUIRED */
+                <div className="text-center space-y-4 p-8 max-w-md select-none bg-black/40 backdrop-blur-md rounded-2xl border border-rose-500/20 shadow-2xl z-10">
+                  <div className="w-16 h-16 rounded-full bg-rose-950/30 border border-rose-500/30 flex items-center justify-center mx-auto">
+                    <Wallet className="w-8 h-8 text-rose-400" />
+                  </div>
+                  <div>
+                    <p className="text-sm text-white font-extrabold tracking-wide uppercase mb-2">Payment Required</p>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      {accessError || 'You must complete payment for this class to access the live session.'}
+                    </p>
+                  </div>
+                  <div className="bg-amber-950/20 border border-amber-500/20 rounded-xl p-3">
+                    <div className="flex items-center gap-2 text-amber-400">
+                      <AlertCircle className="w-4 h-4" />
+                      <span className="text-[10px] font-bold">Contact administration for payment</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => window.location.href = '/dashboard'}
+                    className="mt-4 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer"
+                  >
+                    Return to Dashboard
+                  </button>
                 </div>
               ) : isPlaying ? (
                 /* ZOOM MEETING ACTIVE GRID / VIEW */
@@ -840,9 +779,8 @@ export default function LiveClassroom({
                       </div>
 
                       {/* Tile 2: Student (You) */}
-                      <div className={`border rounded-xl relative overflow-hidden flex flex-col items-center justify-center p-4 transition-all ${
-                        zoomVideoOn ? "bg-gradient-to-br from-indigo-950 to-slate-900 border-indigo-500/50" : "bg-[#111622] border-white/5"
-                      }`}>
+                      <div className={`border rounded-xl relative overflow-hidden flex flex-col items-center justify-center p-4 transition-all ${zoomVideoOn ? "bg-gradient-to-br from-indigo-950 to-slate-900 border-indigo-500/50" : "bg-[#111622] border-white/5"
+                        }`}>
                         {zoomVideoOn ? (
                           <div className="absolute inset-0">
                             <LocalWebcamStream stream={cameraStream} error={cameraError} />
@@ -850,7 +788,7 @@ export default function LiveClassroom({
                         ) : (
                           <div className="text-center space-y-2">
                             <div className="w-11 h-11 rounded-full bg-slate-800 border border-white/10 flex items-center justify-center mx-auto text-xs font-bold text-slate-300">
-                              {user?.name ? user.name.slice(0,2).toUpperCase() : "AM"}
+                              {user?.name ? user.name.slice(0, 2).toUpperCase() : "AM"}
                             </div>
                             <span className="text-[9px] text-slate-500 font-semibold block">Camera Off</span>
                           </div>
@@ -913,17 +851,16 @@ export default function LiveClassroom({
 
             {/* ZOOM INTERACTIVE BAR - FIXED TO THE BOTTOM (Z-INDEX 10) */}
             <div className="relative mt-auto z-10 bg-black/85 backdrop-blur-lg p-2 rounded-xl border border-white/10 flex items-center justify-between gap-2 shadow-2xl select-none">
-              
+
               {/* Left group: Audio and Video */}
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setZoomMuted(!zoomMuted)}
                   disabled={!isPlaying}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center min-w-[50px] transition-all cursor-pointer ${
-                    zoomMuted 
-                      ? "bg-rose-500/20 text-rose-400 border border-rose-500/30" 
-                      : "bg-white/5 hover:bg-white/10 text-slate-200 border border-white/5"
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center min-w-[50px] transition-all cursor-pointer ${zoomMuted
+                    ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                    : "bg-white/5 hover:bg-white/10 text-slate-200 border border-white/5"
+                    }`}
                   title={zoomMuted ? "Unmute microphone" : "Mute microphone"}
                 >
                   {zoomMuted ? <MicOff className="w-4 h-4 mb-0.5 text-rose-400" /> : <Mic className="w-4 h-4 mb-0.5 text-slate-300" />}
@@ -933,11 +870,10 @@ export default function LiveClassroom({
                 <button
                   onClick={() => setZoomVideoOn(!zoomVideoOn)}
                   disabled={!isPlaying}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center min-w-[50px] transition-all cursor-pointer ${
-                    !zoomVideoOn 
-                      ? "bg-rose-500/20 text-rose-400 border border-rose-500/30" 
-                      : "bg-white/5 hover:bg-white/10 text-slate-200 border border-white/5"
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center min-w-[50px] transition-all cursor-pointer ${!zoomVideoOn
+                    ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                    : "bg-white/5 hover:bg-white/10 text-slate-200 border border-white/5"
+                    }`}
                   title={zoomVideoOn ? "Stop webcam stream" : "Start webcam stream"}
                 >
                   {zoomVideoOn ? <Video className="w-4 h-4 mb-0.5 text-indigo-400" /> : <VideoOff className="w-4 h-4 mb-0.5 text-rose-400" />}
@@ -950,11 +886,10 @@ export default function LiveClassroom({
                 <button
                   onClick={() => setZoomHandRaised(!zoomHandRaised)}
                   disabled={!isPlaying}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    zoomHandRaised
-                      ? "bg-amber-500 text-black font-extrabold"
-                      : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/5"
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center transition-all cursor-pointer ${zoomHandRaised
+                    ? "bg-amber-500 text-black font-extrabold"
+                    : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/5"
+                    }`}
                 >
                   <Hand className={`w-3.5 h-3.5 mb-0.5 ${zoomHandRaised ? "text-black animate-bounce" : "text-amber-400"}`} />
                   <span>{zoomHandRaised ? "Lower" : "Raise Hand"}</span>
@@ -963,11 +898,10 @@ export default function LiveClassroom({
                 <button
                   onClick={() => setZoomScreenSharing(!zoomScreenSharing)}
                   disabled={!isPlaying}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    zoomScreenSharing
-                      ? "bg-indigo-600 text-white"
-                      : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/5"
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex flex-col items-center justify-center transition-all cursor-pointer ${zoomScreenSharing
+                    ? "bg-indigo-600 text-white"
+                    : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/5"
+                    }`}
                 >
                   <Monitor className="w-3.5 h-3.5 mb-0.5 text-indigo-400" />
                   <span>{zoomScreenSharing ? "Stop Share" : "Share Screen"}</span>
@@ -1020,7 +954,7 @@ export default function LiveClassroom({
           {/* DYNAMIC POPUP CLASSROOM QUIZ (Pushed by Professor Vance) */}
           <div className="bg-[#161B22] border border-white/5 rounded-2xl p-5 shadow-lg space-y-4 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 rounded-full blur-2xl pointer-events-none"></div>
-            
+
             <div className="flex items-center gap-2 text-indigo-400">
               <Zap className="w-5 h-5 animate-bounce text-indigo-400 shrink-0" />
               <span className="text-xs font-display font-extrabold uppercase tracking-wider">
@@ -1036,7 +970,7 @@ export default function LiveClassroom({
               {currentPoll.options.map((option, idx) => {
                 const isSelected = activeQuizAnswer === idx;
                 const isCorrect = idx === currentPoll.correctIndex;
-                
+
                 // compute poll bar ratio
                 const totalVotes = currentPoll.simulatedVotes.reduce((a, b) => a + b, 0);
                 // add user vote if submitted
@@ -1050,25 +984,23 @@ export default function LiveClassroom({
                     key={idx}
                     disabled={isQuizSubmitted}
                     onClick={() => setActiveQuizAnswer(idx)}
-                    className={`w-full text-left relative overflow-hidden rounded-xl border transition-all p-3 flex justify-between items-center ${
-                      isQuizSubmitted
-                        ? isCorrect
-                          ? "bg-emerald-950/20 border-emerald-500/20 text-emerald-300"
-                          : isSelected
-                            ? "bg-rose-950/20 border-rose-500/20 text-rose-300"
-                            : "bg-transparent border-white/5 text-slate-500 opacity-60"
+                    className={`w-full text-left relative overflow-hidden rounded-xl border transition-all p-3 flex justify-between items-center ${isQuizSubmitted
+                      ? isCorrect
+                        ? "bg-emerald-950/20 border-emerald-500/20 text-emerald-300"
                         : isSelected
-                          ? "bg-indigo-950/40 border-indigo-500 text-white"
-                          : "bg-transparent border-white/5 text-slate-300 hover:bg-white/5 hover:border-white/10"
-                    }`}
+                          ? "bg-rose-950/20 border-rose-500/20 text-rose-300"
+                          : "bg-transparent border-white/5 text-slate-500 opacity-60"
+                      : isSelected
+                        ? "bg-indigo-950/40 border-indigo-500 text-white"
+                        : "bg-transparent border-white/5 text-slate-300 hover:bg-white/5 hover:border-white/10"
+                      }`}
                   >
                     {/* Simulated poll ratio bar background */}
                     {isQuizSubmitted && (
                       <div
                         style={{ width: `${ratio}%` }}
-                        className={`absolute inset-y-0 left-0 -z-10 transition-all duration-700 opacity-15 ${
-                          isCorrect ? "bg-emerald-500" : isSelected ? "bg-rose-500" : "bg-indigo-500"
-                        }`}
+                        className={`absolute inset-y-0 left-0 -z-10 transition-all duration-700 opacity-15 ${isCorrect ? "bg-emerald-500" : isSelected ? "bg-rose-500" : "bg-indigo-500"
+                          }`}
                       ></div>
                     )}
 
@@ -1144,29 +1076,26 @@ export default function LiveClassroom({
                 maxLength={80}
                 className="flex-1 bg-transparent text-xs px-2 py-1.5 text-white focus:outline-none placeholder:text-slate-500"
               />
-              
+
               {/* Color selectors */}
               <div className="flex items-center gap-1.5 shrink-0 px-2 border-r border-l border-white/5">
                 <button
                   type="button"
                   onClick={() => setNewStickyColor("bg-indigo-950/40 border-indigo-500/30 text-indigo-300")}
-                  className={`w-4 h-4 rounded-full bg-indigo-500 border ${
-                    newStickyColor.includes("indigo") ? "ring-2 ring-white" : "border-transparent"
-                  }`}
+                  className={`w-4 h-4 rounded-full bg-indigo-500 border ${newStickyColor.includes("indigo") ? "ring-2 ring-white" : "border-transparent"
+                    }`}
                 />
                 <button
                   type="button"
                   onClick={() => setNewStickyColor("bg-amber-950/40 border-amber-500/30 text-amber-300")}
-                  className={`w-4 h-4 rounded-full bg-amber-500 border ${
-                    newStickyColor.includes("amber") ? "ring-2 ring-white" : "border-transparent"
-                  }`}
+                  className={`w-4 h-4 rounded-full bg-amber-500 border ${newStickyColor.includes("amber") ? "ring-2 ring-white" : "border-transparent"
+                    }`}
                 />
                 <button
                   type="button"
                   onClick={() => setNewStickyColor("bg-emerald-950/40 border-emerald-500/30 text-emerald-300")}
-                  className={`w-4 h-4 rounded-full bg-emerald-500 border ${
-                    newStickyColor.includes("emerald") ? "ring-2 ring-white" : "border-transparent"
-                  }`}
+                  className={`w-4 h-4 rounded-full bg-emerald-500 border ${newStickyColor.includes("emerald") ? "ring-2 ring-white" : "border-transparent"
+                    }`}
                 />
               </div>
 
@@ -1186,7 +1115,7 @@ export default function LiveClassroom({
 
         {/* RIGHT COLUMN: Continuous Classroom Chat Stream */}
         <div className="lg:col-span-4 bg-[#161B22] border border-white/5 rounded-2xl flex flex-col h-[580px] shadow-lg overflow-hidden">
-          
+
           <div className="bg-[#0D1117] border-b border-white/5 px-5 py-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-indigo-400" />

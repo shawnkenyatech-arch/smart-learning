@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { Course, StudentProgress, QuizQuestion } from "./types";
+import React, { useState, useEffect, useRef } from "react";
+import { Course, StudentProgress, QuizQuestion, Badge } from "./types";
 import { COURSES_DATA, ACHIEVEMENT_BADGES } from "./data/courses";
 import CourseSelector from "./components/CourseSelector";
 import KenyanCurriculumSelector from "./components/KenyanCurriculumSelector";
@@ -15,7 +15,9 @@ import TeacherLiveControl from "./components/TeacherLiveControl";
 import TeacherProfileSettings from "./components/TeacherProfileSettings";
 import AdminSettings from "./components/AdminSettings";
 import DeveloperPortal from "./components/DeveloperPortal";
+import LatestClasses from "./components/LatestClasses";
 import { GraduationCap, Award, BookOpen, Flame, Cpu, Layout, Sparkles, CheckCircle, RefreshCw, HelpCircle, ArrowRight, Calendar, LogOut, MessageSquare, Video, User, ShieldCheck, Download } from "lucide-react";
+import { authAPI, progressAPI, quizAPI, chatAPI, liveAPI, coursesAPI, createWebSocketConnection } from "./utils/api";
 
 interface AuthUser {
   name: string;
@@ -25,6 +27,8 @@ interface AuthUser {
   isLoggedIn: boolean;
   studentClass?: string;
   subjectCombination?: string[];
+  grade?: string;
+  curriculum?: string;
 }
 
 const INITIAL_PROGRESS: StudentProgress = {
@@ -46,39 +50,12 @@ export default function App() {
   const [isLiveActive, setIsLiveActive] = useState<boolean>(true);
   const [liveTitle, setLiveTitle] = useState<string>("Software Architectures & React Lifecycles");
   const [activePoll, setActivePoll] = useState<any>(null);
-  
-  const [courses, setCourses] = useState<Course[]>(() => {
-    const initialKenyan = getKenyanCourseFor("grade-10", "mathematics");
-    return [initialKenyan, ...COURSES_DATA];
-  });
-  const [activeCourseId, setActiveCourseId] = useState<string>(() => {
-    const initialKenyan = getKenyanCourseFor("grade-10", "mathematics");
-    return initialKenyan.id;
-  });
-  const [activeLessonIndex, setActiveLessonIndex] = useState<number>(0);
 
-  // Synchronize courses list and active course selection with selected Kenyan Grade & Subject
-  useEffect(() => {
-    const activeKenyanCourse = getKenyanCourseFor(selectedGradeId, selectedSubjectId);
-    setCourses((prev) => {
-      // Remove any previously injected Kenyan courses to avoid duplicate or outdated curriculum courses
-      const baseCourses = prev.filter(
-        (c) => 
-          !c.id.startsWith("dyn-") && 
-          !c.id.startsWith("math-") && 
-          !c.id.startsWith("kisw-") && 
-          !c.id.startsWith("phys-") && 
-          !c.id.startsWith("engl-") && 
-          !c.id.startsWith("chem-") && 
-          !c.id.startsWith("agri-")
-      );
-      return [activeKenyanCourse, ...baseCourses];
-    });
-    setActiveCourseId(activeKenyanCourse.id);
-    setActiveLessonIndex(0);
-    setGeneratedQuizQuestions(null);
-    setQuizError("");
-  }, [selectedGradeId, selectedSubjectId]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [activeCourseId, setActiveCourseId] = useState<string>("");
+  const [activeLessonIndex, setActiveLessonIndex] = useState<number>(0);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [paymentSummary, setPaymentSummary] = useState<any>(null);
 
   // Load authenticated user state
   const [user, setUser] = useState<AuthUser | null>(() => {
@@ -92,6 +69,107 @@ export default function App() {
     }
     return null;
   });
+
+  // Computed active course
+  const activeCourse = courses.find(c => c.id === activeCourseId) || courses[0];
+  const activeLesson = activeCourse?.lessons?.[activeLessonIndex];
+
+  // Fetch courses from Django backend
+  useEffect(() => {
+    setCoursesLoading(true);
+
+    const fetchCourses = async () => {
+      try {
+        // Fetch courses filtered by curriculum and grade if available
+        const data = await coursesAPI.list({
+          curriculum: user?.curriculum,
+          grade: user?.grade
+        });
+
+        if (data && data.length > 0) {
+          // Convert Django course format to frontend format
+          const formattedCourses = data.map((c: any) => ({
+            id: String(c.id),
+            title: c.title,
+            category: c.category,
+            difficulty: 'Intermediate',
+            instructor: c.instructor,
+            thumbnail: c.thumbnail || 'from-blue-600 to-indigo-900',
+            description: c.description,
+            totalDuration: `${c.lessons?.reduce((acc: number, l: any) => acc + l.duration, 0) || 0} secs`,
+            lessons: c.lessons?.map((l: any) => ({
+              id: String(l.id),
+              title: l.title,
+              description: l.description,
+              videoUrl: l.video_url,
+              duration: l.duration,
+              timestampQuizzes: l.quizzes?.map((q: any) => ({
+                id: String(q.id),
+                timestamp: q.timestamp,
+                question: q.question,
+                options: q.options,
+                correctIndex: q.correct_index,
+                explanation: q.explanation
+              })) || []
+            })) || []
+          }));
+
+          setCourses(formattedCourses);
+
+          // Set first course as active if none selected
+          if (!activeCourseId && formattedCourses.length > 0) {
+            setActiveCourseId(formattedCourses[0].id);
+          }
+        } else {
+          // Fallback to local demo data if backend has no courses
+          const initialKenyan = getKenyanCourseFor(selectedGradeId, selectedSubjectId);
+          setCourses([initialKenyan, ...COURSES_DATA]);
+          if (!activeCourseId) {
+            setActiveCourseId(initialKenyan.id);
+          }
+        }
+      } catch (error) {
+        console.error("Error fetching courses from backend:", error);
+        // Fallback to local demo data on error
+        const initialKenyan = getKenyanCourseFor(selectedGradeId, selectedSubjectId);
+        setCourses([initialKenyan, ...COURSES_DATA]);
+        if (!activeCourseId) {
+          setActiveCourseId(initialKenyan.id);
+        }
+      } finally {
+        setCoursesLoading(false);
+      }
+    };
+
+    fetchCourses();
+  }, [user?.curriculum, user?.grade]);
+
+  useEffect(() => {
+    if (user?.role === "student" && user.grade) {
+      setSelectedGradeId(user.grade);
+    }
+  }, [user?.role, user?.grade]);
+
+  useEffect(() => {
+    if (!user?.phone) return;
+
+    const fetchPaymentSummary = async () => {
+      try {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || "http://localhost:8000"}/api/classes/classes/payment_summary/`, {
+          credentials: "include",
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          setPaymentSummary(data);
+        }
+      } catch (error) {
+        console.error("Error loading payment summary:", error);
+      }
+    };
+
+    fetchPaymentSummary();
+  }, [user?.phone, user?.role]);
 
   // Load progress from LocalStorage or fallback to initial
   const [progress, setProgress] = useState<StudentProgress>(() => {
@@ -110,14 +188,22 @@ export default function App() {
   // Load progress from server when user changes
   useEffect(() => {
     if (user && user.phone) {
-      fetch(`/api/progress?phone=${encodeURIComponent(user.phone)}`)
-        .then((res) => {
-          if (!res.ok) throw new Error("Failed to fetch progress");
-          return res.json();
-        })
+      progressAPI.getUserProgress()
         .then((data) => {
-          if (data) {
-            setProgress(data);
+          if (data && data.length > 0) {
+            // Convert Django progress format to frontend format
+            const serverProgress = data[0];
+            setProgress((prev) => ({
+              ...prev,
+              userId: String(serverProgress.user),
+              userName: user.name,
+              completedLessons: serverProgress.completed_lessons.map(String),
+              completedQuizzes: Object.fromEntries(
+                Object.entries(serverProgress.quiz_scores || {}).map(([k, v]) => [String(k), v])
+              ),
+              points: serverProgress.user?.mastery_points || prev.points,
+              currentStreak: serverProgress.user?.study_streak || prev.currentStreak,
+            }));
           }
         })
         .catch((e) => console.error("Error loading server progress:", e));
@@ -139,22 +225,37 @@ export default function App() {
   const [generatedQuizQuestions, setGeneratedQuizQuestions] = useState<QuizQuestion[] | null>(null);
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
   const [quizError, setQuizError] = useState("");
+  const saveProgressTimerRef = useRef<number | null>(null);
 
-  // Persist progress changes to localStorage and Server database
+  // Persist progress changes to localStorage and Server database with a small debounce
   useEffect(() => {
     localStorage.setItem("edulearn_progress_v1", JSON.stringify(progress));
-    
-    if (user && user.phone) {
-      fetch("/api/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: user.phone, progress }),
-      }).catch((e) => console.error("Error saving progress to server:", e));
-    }
-  }, [progress, user]);
 
-  const activeCourse = courses.find((c) => c.id === activeCourseId) || courses[0];
-  const activeLesson = activeCourse.lessons[activeLessonIndex] || activeCourse.lessons[0];
+    if (saveProgressTimerRef.current) {
+      window.clearTimeout(saveProgressTimerRef.current);
+    }
+
+    if (!user || !user.phone || !activeCourseId) {
+      return;
+    }
+
+    saveProgressTimerRef.current = window.setTimeout(() => {
+      progressAPI.update(parseInt(activeCourseId), {
+        completed_lessons: progress.completedLessons.map(id => parseInt(id)),
+        completed_quizzes: progress.completedQuizzes ? Object.keys(progress.completedQuizzes).map(id => parseInt(id)) : [],
+        quiz_scores: progress.completedQuizzes ? Object.fromEntries(
+          Object.entries(progress.completedQuizzes).map(([k, v]) => [parseInt(k), v as number])
+        ) : {},
+        last_position: currentTime,
+      }).catch((e) => console.error("Error saving progress to server:", e));
+    }, 600);
+
+    return () => {
+      if (saveProgressTimerRef.current) {
+        window.clearTimeout(saveProgressTimerRef.current);
+      }
+    };
+  }, [progress, user, activeCourseId, currentTime]);
 
   const handleSelectCourse = (courseId: string) => {
     setActiveCourseId(courseId);
@@ -236,20 +337,16 @@ export default function App() {
     setGeneratedQuizQuestions(null);
 
     try {
-      const response = await fetch("/api/generate-quiz", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          courseTitle: activeCourse.title,
-          videoTitle: activeLesson.title,
-          videoDescription: activeLesson.description,
-        }),
-      });
+      const data = await quizAPI.generate(
+        activeCourse.title,
+        activeLesson.title,
+        activeLesson.description,
+        5
+      );
 
-      const data = await response.json();
-      if (response.ok && data.quiz && data.quiz.length > 0) {
-        setGeneratedQuizQuestions(data.quiz);
-        
+      if (data.questions && data.questions.length > 0) {
+        setGeneratedQuizQuestions(data.questions);
+
         // Award points for generating/interacting with AI Q&A
         setProgress((prev) => {
           const newBadges = [...prev.badges];
@@ -308,13 +405,18 @@ export default function App() {
   };
 
   const handleLoginSuccess = (
-    userName: string, 
-    userPhone: string, 
-    userAvatar: string, 
+    userName: string,
+    userPhone: string,
+    userAvatar: string,
     userRole: "student" | "teacher" | "admin" | "developer",
     studentClass?: string,
     subjectCombination?: string[]
   ) => {
+    setActiveTab("learn");
+
+    const resolvedGrade = studentClass || "grade-10";
+    const resolvedCurriculum = resolvedGrade.startsWith("grade-") ? "cbc" : "8-4-4";
+
     const newUser: AuthUser = {
       name: userName,
       phone: userPhone,
@@ -323,6 +425,8 @@ export default function App() {
       isLoggedIn: true,
       studentClass,
       subjectCombination,
+      grade: resolvedGrade,
+      curriculum: userRole === "student" ? resolvedCurriculum : undefined,
     };
     setUser(newUser);
     localStorage.setItem("teaching_academy_user", JSON.stringify(newUser));
@@ -380,8 +484,8 @@ export default function App() {
           subjectCombination
         })
       })
-      .then(res => res.json())
-      .catch(e => console.error("Error registering user to server DB:", e));
+        .then(res => res.json())
+        .catch(e => console.error("Error registering user to server DB:", e));
     }
 
     if (userRole === "admin") {
@@ -396,6 +500,8 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem("teaching_academy_user");
     setUser(null);
+    setPaymentSummary(null);
+    setActiveTab("learn");
   };
 
   const handleCompleteSpecificLesson = (lessonId: string) => {
@@ -457,12 +563,15 @@ export default function App() {
     return <AuthPortal onLoginSuccess={handleLoginSuccess} />;
   }
 
+  const userRole = user?.role ?? "student";
+  const canAccessLiveClass = userRole !== "student" || !paymentSummary || paymentSummary.can_access_live !== false;
+
   return (
     <div className="min-h-screen bg-[#0B0C10] text-slate-300 pb-12 font-sans selection:bg-indigo-950 selection:text-indigo-200">
       {/* Primary Academy Header */}
       <header className="bg-[#0D1117] border-b border-white/5 sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          
+
           {/* Logo Brand */}
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/10">
@@ -478,14 +587,13 @@ export default function App() {
 
           {/* Navigation Controls */}
           <div className="flex items-center gap-4">
-            
+
             {/* View Switching tabs */}
             <div className="flex items-center gap-1 bg-[#161B22] border border-white/5 rounded-xl p-1">
               <button
                 onClick={() => setActiveTab("learn")}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === "learn" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                }`}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${activeTab === "learn" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>Classroom</span>
@@ -493,9 +601,8 @@ export default function App() {
 
               <button
                 onClick={() => setActiveTab("live")}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === "live" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                }`}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${activeTab === "live" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span className="flex items-center gap-1.5">
@@ -506,9 +613,8 @@ export default function App() {
 
               <button
                 onClick={() => setActiveTab("dashboard")}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === "dashboard" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                }`}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${activeTab === "dashboard" ? "bg-indigo-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
               >
                 <Award className="w-3.5 h-3.5" />
                 <span>Study Tracker</span>
@@ -518,9 +624,8 @@ export default function App() {
                 <>
                   <button
                     onClick={() => setActiveTab("teacher-live")}
-                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${
-                      activeTab === "teacher-live" ? "bg-rose-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                    }`}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${activeTab === "teacher-live" ? "bg-rose-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                      }`}
                   >
                     <Video className="w-3.5 h-3.5" />
                     <span>Live Controls</span>
@@ -528,9 +633,8 @@ export default function App() {
 
                   <button
                     onClick={() => setActiveTab("teacher-profile")}
-                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${
-                      activeTab === "teacher-profile" ? "bg-rose-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                    }`}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${activeTab === "teacher-profile" ? "bg-rose-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                      }`}
                   >
                     <User className="w-3.5 h-3.5" />
                     <span>Faculty Profile</span>
@@ -541,9 +645,8 @@ export default function App() {
               {user.role === "admin" && (
                 <button
                   onClick={() => setActiveTab("admin-settings")}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${
-                    activeTab === "admin-settings" ? "bg-amber-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                  }`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${activeTab === "admin-settings" ? "bg-amber-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                    }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
                   <span>Admin Settings</span>
@@ -553,9 +656,8 @@ export default function App() {
               {user.role === "developer" && (
                 <button
                   onClick={() => setActiveTab("developer-portal")}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${
-                    activeTab === "developer-portal" ? "bg-emerald-600 text-white shadow-md" : "text-slate-400 hover:text-white"
-                  }`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border border-transparent hover:border-white/5 ${activeTab === "developer-portal" ? "bg-emerald-600 text-white shadow-md" : "text-slate-400 hover:text-white"
+                    }`}
                 >
                   <Cpu className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Developer Portal</span>
@@ -565,7 +667,7 @@ export default function App() {
 
             {/* User profile stats & Logout */}
             <div className="flex items-center gap-3 pl-3 border-l border-white/5">
-              
+
               {/* Streak */}
               <div className="hidden md:flex items-center gap-1 text-orange-500 font-bold text-xs" title="Study Streak">
                 <Flame className="w-4 h-4 fill-orange-500" />
@@ -577,6 +679,13 @@ export default function App() {
                 {progress.points} PTS
               </div>
 
+              {userRole === "student" && paymentSummary && (
+                <div className={`hidden lg:flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-bold ${Number(paymentSummary.total_balance || 0) > 0 ? "border-amber-500/20 bg-amber-950/20 text-amber-300" : "border-emerald-500/20 bg-emerald-950/20 text-emerald-300"}`}>
+                  <span>Class balance</span>
+                  <span>KES {Number(paymentSummary.total_balance || 0).toFixed(2)}</span>
+                </div>
+              )}
+
               {/* Profile Avatar & Name */}
               <div className="flex items-center gap-2" title={user.phone}>
                 <img
@@ -587,11 +696,10 @@ export default function App() {
                 <div className="hidden lg:block text-left space-y-0.5">
                   <div className="flex items-center gap-1.5">
                     <p className="text-[11px] font-bold text-white leading-none">{user.name}</p>
-                    <span className={`text-[8px] px-1 py-0.5 rounded font-extrabold tracking-wide uppercase leading-none border shrink-0 ${
-                      user.role === "teacher" 
-                        ? "bg-rose-500/10 text-rose-300 border-rose-500/20" 
-                        : "bg-indigo-500/10 text-indigo-300 border-indigo-500/20"
-                    }`}>
+                    <span className={`text-[8px] px-1 py-0.5 rounded font-extrabold tracking-wide uppercase leading-none border shrink-0 ${user.role === "teacher"
+                      ? "bg-rose-500/10 text-rose-300 border-rose-500/20"
+                      : "bg-indigo-500/10 text-indigo-300 border-indigo-500/20"
+                      }`}>
                       {user.role}
                     </span>
                   </div>
@@ -635,6 +743,8 @@ export default function App() {
               setSelectedGradeId={setSelectedGradeId}
               selectedSubjectId={selectedSubjectId}
               setSelectedSubjectId={setSelectedSubjectId}
+              userRole={userRole}
+              userGrade={user?.grade}
             />
 
             {/* Course Selector Rack */}
@@ -652,166 +762,189 @@ export default function App() {
               />
             </div>
 
+            {/* Latest Classes Section */}
+            <LatestClasses userGrade={user?.grade} userRole={userRole} />
+
             {/* Interactive Player Grid Section */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-              
-              {/* Left Column: Player & AI custom generator */}
-              <div className="lg:col-span-2 space-y-6">
-                <VideoPlayer
-                  lesson={activeLesson}
-                  courseTitle={activeCourse.title}
-                  completedQuizzes={Object.keys(progress.completedQuizzes)}
-                  onCompleteQuiz={handleCompleteQuiz}
-                  onCompleteLesson={handleCompleteLesson}
-                  onActiveTimeChange={handleActiveTimeChange}
-                />
+            {activeCourse && activeLesson ? (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
-                {/* AI generated custom quiz zone */}
-                <div className="bg-gradient-to-br from-[#161B22] to-[#0D1117] border border-white/5 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
-                  <div className="absolute right-0 top-0 p-6 opacity-5">
-                    <Cpu className="w-32 h-32" />
-                  </div>
+                {/* Left Column: Player & AI custom generator */}
+                <div className="lg:col-span-2 space-y-6">
+                  <VideoPlayer
+                    lesson={activeLesson}
+                    courseTitle={activeCourse.title}
+                    completedQuizzes={Object.keys(progress.completedQuizzes)}
+                    onCompleteQuiz={handleCompleteQuiz}
+                    onCompleteLesson={handleCompleteLesson}
+                    onActiveTimeChange={handleActiveTimeChange}
+                  />
 
-                  <div className="relative z-10 space-y-4">
-                    <div className="space-y-1.5">
-                      <div className="inline-flex items-center gap-1.5 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider">
-                        <Sparkles className="w-3 h-3 text-amber-400 animate-pulse" />
-                        <span>Powered by Gemini 3.5-Flash</span>
-                      </div>
-                      <h3 className="font-display font-bold text-lg text-white">AI Curriculum Quiz Generator</h3>
-                      <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                        Ready to prove absolute expertise? Ask our AI Professor to generate a bespoke 3-question multiple-choice quiz based on the key takeaways of this lesson segment.
-                      </p>
+                  {/* AI generated custom quiz zone */}
+                  <div className="bg-gradient-to-br from-[#161B22] to-[#0D1117] border border-white/5 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
+                    <div className="absolute right-0 top-0 p-6 opacity-5">
+                      <Cpu className="w-32 h-32" />
                     </div>
 
-                    {quizError && (
-                      <p className="text-rose-400 text-xs font-semibold bg-rose-950/30 p-3 rounded-xl border border-rose-500/20">
-                        {quizError}
-                      </p>
-                    )}
-
-                    {!generatedQuizQuestions ? (
-                      <button
-                        onClick={handleGenerateAiQuiz}
-                        disabled={isGeneratingQuiz}
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/10 transition-all cursor-pointer disabled:opacity-50"
-                      >
-                        {isGeneratingQuiz ? (
-                          <>
-                            <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                            <span>Formulating bespoke quiz...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Cpu className="w-4 h-4 text-white" />
-                            <span>Generate Custom Quiz</span>
-                          </>
-                        )}
-                      </button>
-                    ) : (
-                      <div className="space-y-4 pt-4 border-t border-white/5">
-                        <div className="flex justify-between items-center">
-                          <p className="text-xs font-bold text-amber-400">Custom Quiz Ready!</p>
-                          <button
-                            onClick={() => setGeneratedQuizQuestions(null)}
-                            className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
-                          >
-                            Dismiss
-                          </button>
+                    <div className="relative z-10 space-y-4">
+                      <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-1.5 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                          <Sparkles className="w-3 h-3 text-amber-400 animate-pulse" />
+                          <span>Powered by Gemini 3.5-Flash</span>
                         </div>
-                        <QuizCard
-                          questions={generatedQuizQuestions}
-                          courseTitle={activeCourse.title}
-                          onComplete={handleCompleteAiGeneratedQuiz}
-                          onClose={() => setGeneratedQuizQuestions(null)}
-                        />
+                        <h3 className="font-display font-bold text-lg text-white">AI Curriculum Quiz Generator</h3>
+                        <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
+                          Ready to prove absolute expertise? Ask our AI Professor to generate a bespoke 3-question multiple-choice quiz based on the key takeaways of this lesson segment.
+                        </p>
                       </div>
-                    )}
-                  </div>
-                </div>
-              </div>
 
-              {/* Right Column: Q&A panel & syllabus rack */}
-              <div className="space-y-6">
-                
-                {/* Live Chat Panel */}
-                <ChatPanel
-                  lesson={activeLesson}
-                  courseTitle={activeCourse.title}
-                  currentTime={currentTime}
-                />
+                      {quizError && (
+                        <p className="text-rose-400 text-xs font-semibold bg-rose-950/30 p-3 rounded-xl border border-rose-500/20">
+                          {quizError}
+                        </p>
+                      )}
 
-                {/* Course Syllabus timeline list */}
-                <div className="bg-[#161B22] border border-white/5 rounded-2xl p-5 shadow-sm space-y-4">
-                  <div>
-                    <h3 className="font-display font-bold text-[10px] text-indigo-400 uppercase tracking-widest">Lesson Syllabus</h3>
-                    <p className="text-xs text-white font-bold mt-0.5">{activeCourse.title}</p>
-                  </div>
-
-                  <div className="space-y-2">
-                    {activeCourse.lessons.map((lesson, idx) => {
-                      const isActive = idx === activeLessonIndex;
-                      const isCompleted = progress.completedLessons.includes(lesson.id);
-                      return (
-                        <div
-                          key={lesson.id}
-                          onClick={() => {
-                            setActiveLessonIndex(idx);
-                            setGeneratedQuizQuestions(null);
-                            setQuizError("");
-                          }}
-                          className={`group w-full p-3 rounded-xl border text-left cursor-pointer transition-all flex items-center justify-between gap-3 ${
-                            isActive
-                              ? "bg-indigo-950/40 border-indigo-500/50 shadow-sm"
-                              : "bg-[#1f2631]/30 border-white/5 hover:bg-[#1f2631]/60 hover:border-white/10"
-                          }`}
+                      {!generatedQuizQuestions ? (
+                        <button
+                          onClick={handleGenerateAiQuiz}
+                          disabled={isGeneratingQuiz}
+                          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/10 transition-all cursor-pointer disabled:opacity-50"
                         >
-                          <div className="min-w-0">
-                            <h4 className={`text-xs font-bold truncate ${isActive ? "text-white" : "text-slate-300"}`}>
-                              {lesson.title}
-                            </h4>
-                            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
-                              {Math.floor(lesson.duration)} seconds • {lesson.timestampQuizzes.length} checkpoints
-                            </p>
-                          </div>
-
-                          {isCompleted ? (
-                            <div className="w-5 h-5 rounded-full bg-emerald-950/40 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                              <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                            </div>
+                          {isGeneratingQuiz ? (
+                            <>
+                              <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                              <span>Formulating bespoke quiz...</span>
+                            </>
                           ) : (
-                            <div className="w-5 h-5 rounded-full border border-white/10 flex items-center justify-center text-slate-500 text-[10px] font-bold shrink-0 group-hover:border-indigo-500/50 group-hover:text-indigo-400">
-                              {idx + 1}
-                            </div>
+                            <>
+                              <Cpu className="w-4 h-4 text-white" />
+                              <span>Generate Custom Quiz</span>
+                            </>
                           )}
+                        </button>
+                      ) : (
+                        <div className="space-y-4 pt-4 border-t border-white/5">
+                          <div className="flex justify-between items-center">
+                            <p className="text-xs font-bold text-amber-400">Custom Quiz Ready!</p>
+                            <button
+                              onClick={() => setGeneratedQuizQuestions(null)}
+                              className="text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                          <QuizCard
+                            questions={generatedQuizQuestions}
+                            courseTitle={activeCourse.title}
+                            onComplete={handleCompleteAiGeneratedQuiz}
+                            onClose={() => setGeneratedQuizQuestions(null)}
+                          />
                         </div>
-                      );
-                    })}
+                      )}
+                    </div>
                   </div>
                 </div>
 
-              </div>
+                {/* Right Column: Q&A panel & syllabus rack */}
+                <div className="space-y-6">
 
-            </div>
+                  {/* Live Chat Panel */}
+                  {activeCourse && activeLesson && (
+                    <ChatPanel
+                      lesson={activeLesson}
+                      courseTitle={activeCourse.title}
+                      currentTime={currentTime}
+                    />
+                  )}
+
+                  {/* Course Syllabus timeline list */}
+                  {activeCourse && (
+                    <div className="bg-[#161B22] border border-white/5 rounded-2xl p-5 shadow-sm space-y-4">
+                      <div>
+                        <h3 className="font-display font-bold text-[10px] text-indigo-400 uppercase tracking-widest">Lesson Syllabus</h3>
+                        <p className="text-xs text-white font-bold mt-0.5">{activeCourse.title}</p>
+                      </div>
+
+                      <div className="space-y-2">
+                        {activeCourse.lessons.map((lesson, idx) => {
+                          const isActive = idx === activeLessonIndex;
+                          const isCompleted = progress.completedLessons.includes(lesson.id);
+                          return (
+                            <div
+                              key={lesson.id}
+                              onClick={() => {
+                                setActiveLessonIndex(idx);
+                                setGeneratedQuizQuestions(null);
+                                setQuizError("");
+                              }}
+                              className={`group w-full p-3 rounded-xl border text-left cursor-pointer transition-all flex items-center justify-between gap-3 ${isActive
+                                ? "bg-indigo-950/40 border-indigo-500/50 shadow-sm"
+                                : "bg-[#1f2631]/30 border-white/5 hover:bg-[#1f2631]/60 hover:border-white/10"
+                                }`}
+                            >
+                              <div className="min-w-0">
+                                <h4 className={`text-xs font-bold truncate ${isActive ? "text-white" : "text-slate-300"}`}>
+                                  {lesson.title}
+                                </h4>
+                                <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+                                  {Math.floor(lesson.duration)} seconds • {lesson.timestampQuizzes.length} checkpoints
+                                </p>
+                              </div>
+
+                              {isCompleted ? (
+                                <div className="w-5 h-5 rounded-full bg-emerald-950/40 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                                </div>
+                              ) : (
+                                <div className="w-5 h-5 rounded-full border border-white/10 flex items-center justify-center text-slate-500 text-[10px] font-bold shrink-0 group-hover:border-indigo-500/50 group-hover:text-indigo-400">
+                                  {idx + 1}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            ) : (
+              <div className="text-center py-12">
+                <p className="text-slate-400">No course selected or no lessons available</p>
+              </div>
+            )}
           </div>
         )}
 
         {activeTab === "live" && (
           /* THE NEW INTERACTIVE LIVE CLASSROOM FEED */
           <div className="space-y-6 animate-fade-in">
-            <LiveClassroom
-              isLiveActive={isLiveActive}
-              liveTitle={liveTitle}
-              activePoll={activePoll}
-              user={user}
-            />
+            {userRole === "student" && paymentSummary && paymentSummary.can_access_live === false ? (
+              <div className="rounded-2xl border border-amber-500/20 bg-amber-950/20 p-6 text-amber-200 shadow-sm">
+                <h3 className="font-display text-lg font-bold text-white">Live class access is locked</h3>
+                <p className="mt-2 text-sm text-amber-100/90">
+                  Your class balance is still outstanding. Please complete your payment to join the live classroom.
+                </p>
+                <p className="mt-3 text-sm font-semibold text-amber-300">
+                  Outstanding balance: KES {Number(paymentSummary.total_balance || 0).toFixed(2)}
+                </p>
+              </div>
+            ) : (
+              <LiveClassroom
+                isLiveActive={isLiveActive}
+                liveTitle={liveTitle}
+                activePoll={activePoll}
+                user={user}
+              />
+            )}
           </div>
         )}
 
         {activeTab === "dashboard" && (
           /* THE COMBINED STUDY TRACKS SCHEDULER & STUDENT CERTIFICATE DASHBOARD */
           <div className="space-y-12 animate-fade-in">
-            
+
             {/* 1. Track Planner Scheduler Module */}
             <TrackScheduler
               courses={courses}

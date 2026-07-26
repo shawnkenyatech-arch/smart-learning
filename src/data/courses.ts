@@ -1,5 +1,7 @@
 import { Course, Badge } from "../types";
 
+// Achievement badges - these are now fetched from the Django backend
+// This file serves as a fallback for development
 export const ACHIEVEMENT_BADGES: Badge[] = [
   {
     id: "first_step",
@@ -52,6 +54,8 @@ export const ACHIEVEMENT_BADGES: Badge[] = [
   },
 ];
 
+// Demo courses for development - In production, these are fetched from Django API
+// TODO: Remove these courses and fetch all courses from the backend API
 export const COURSES_DATA: Course[] = [
   {
     id: "web-dev-101",

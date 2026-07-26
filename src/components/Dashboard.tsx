@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StudentProgress, Course, Badge } from "../types";
 import { ACHIEVEMENT_BADGES } from "../data/courses";
 import { GRADE_OPTIONS, SUBJECT_OPTIONS } from "../data/kenyanSyllabus";
-import { Award, Flame, Calendar, Clock, Trophy, BookOpen, GraduationCap, CheckCircle2, User, Printer, Sparkles, CheckSquare, ListTodo } from "lucide-react";
+import { Award, Flame, Calendar, Clock, Trophy, BookOpen, GraduationCap, CheckCircle2, User, Printer, Sparkles, CheckSquare, ListTodo, Wallet, AlertCircle } from "lucide-react";
 
 interface DashboardProps {
   progress: StudentProgress;
@@ -15,6 +15,34 @@ interface DashboardProps {
 export default function Dashboard({ progress, courses, onUpdateUserName, onResetProgress, user }: DashboardProps) {
   const [userNameInput, setUserNameInput] = useState(progress.userName);
   const [selectedCertificateCourse, setSelectedCertificateCourse] = useState<string | null>(null);
+  const [paymentSummary, setPaymentSummary] = useState<any>(null);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+
+  useEffect(() => {
+    // Fetch payment summary for students
+    if (user?.role === 'student') {
+      const fetchPaymentSummary = async () => {
+        setLoadingPayments(true);
+        try {
+          const response = await fetch('http://127.0.0.1:8000/api/admin/profile/payment_summary/', {
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            credentials: 'include',
+          });
+          if (response.ok) {
+            const data = await response.json();
+            setPaymentSummary(data);
+          }
+        } catch (error) {
+          console.error('Error fetching payment summary:', error);
+        } finally {
+          setLoadingPayments(false);
+        }
+      };
+      fetchPaymentSummary();
+    }
+  }, [user]);
 
   const handleNameChangeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,7 +71,7 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
     <div className="space-y-8">
       {/* Upper Grid: Statistics and Profile edit */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
+
         {/* Profile Card */}
         <div className="bg-[#161B22] border border-white/5 p-6 rounded-2xl shadow-sm space-y-4 flex flex-col justify-between">
           <div className="space-y-3.5">
@@ -104,7 +132,7 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
 
         {/* Stats Grid */}
         <div className="lg:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
-          
+
           {/* Flame Streak */}
           <div className="bg-[#161B22] border border-white/5 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
             <div className="w-10 h-10 rounded-xl bg-orange-950/30 border border-orange-500/20 flex items-center justify-center">
@@ -126,6 +154,35 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
               <p className="text-2xl font-display font-bold text-white">{progress.points} PTS</p>
             </div>
           </div>
+
+          {/* Payment Balance (for students) */}
+          {user?.role === 'student' && (
+            <div className="bg-[#161B22] border border-white/5 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
+              <div className="w-10 h-10 rounded-xl bg-emerald-950/30 border border-emerald-500/20 flex items-center justify-center">
+                <Wallet className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div className="mt-4">
+                <p className="text-slate-500 text-[10px] font-bold uppercase tracking-wider">Payment Balance</p>
+                {loadingPayments ? (
+                  <p className="text-lg font-display font-bold text-slate-400">Loading...</p>
+                ) : paymentSummary ? (
+                  <div>
+                    <p className="text-2xl font-display font-bold text-white">
+                      KES {paymentSummary.total_balance?.toFixed(2) || '0.00'}
+                    </p>
+                    {paymentSummary.pending_payment_classes > 0 && (
+                      <p className="text-[9px] text-amber-400 font-semibold mt-1 flex items-center gap-1">
+                        <AlertCircle className="w-3 h-3" />
+                        {paymentSummary.pending_payment_classes} pending
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-2xl font-display font-bold text-white">KES 0.00</p>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Lessons completed */}
           <div className="bg-[#161B22] border border-white/5 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
@@ -158,7 +215,7 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
 
       {/* Main Core Dashboard Sections */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
+
         {/* Left Column: Course Progress list and Study Goals */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-[#161B22] border border-white/5 p-6 rounded-2xl shadow-sm space-y-4">
@@ -186,9 +243,8 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
                     <div className="w-full h-1.5 rounded-full bg-[#0D1117] overflow-hidden">
                       <div
                         style={{ width: `${percentage}%` }}
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          isFinished ? "bg-emerald-500" : "bg-indigo-600"
-                        }`}
+                        className={`h-full rounded-full transition-all duration-500 ${isFinished ? "bg-emerald-500" : "bg-indigo-600"
+                          }`}
                       />
                     </div>
                   </div>
@@ -254,17 +310,15 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
                 return (
                   <div
                     key={badge.id}
-                    className={`flex items-center gap-3.5 p-3 rounded-xl border transition-all ${
-                      isEarned
-                        ? "bg-[#0D1117]/30 border-white/5"
-                        : "bg-transparent border-white/5 opacity-40"
-                    }`}
+                    className={`flex items-center gap-3.5 p-3 rounded-xl border transition-all ${isEarned
+                      ? "bg-[#0D1117]/30 border-white/5"
+                      : "bg-transparent border-white/5 opacity-40"
+                      }`}
                   >
                     {/* Badge Icon Circle */}
                     <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 shadow-sm bg-gradient-to-tr ${
-                        isEarned ? badge.color : "from-slate-700 to-slate-800"
-                      }`}
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 shadow-sm bg-gradient-to-tr ${isEarned ? badge.color : "from-slate-700 to-slate-800"
+                        }`}
                     >
                       <Award className="w-5 h-5" />
                     </div>
@@ -323,11 +377,10 @@ export default function Dashboard({ progress, courses, onUpdateUserName, onReset
                 <button
                   key={c.id}
                   onClick={() => setSelectedCertificateCourse(c.id)}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                    selectedCertificateCourse === c.id
-                      ? "bg-indigo-600 text-white border-transparent shadow-md"
-                      : "bg-indigo-950/30 text-indigo-300 border border-indigo-500/20 hover:bg-indigo-950/60"
-                  }`}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${selectedCertificateCourse === c.id
+                    ? "bg-indigo-600 text-white border-transparent shadow-md"
+                    : "bg-indigo-950/30 text-indigo-300 border border-indigo-500/20 hover:bg-indigo-950/60"
+                    }`}
                 >
                   {c.title}
                 </button>
